@@ -96,8 +96,8 @@ class ContextualTemplate(TemplateStrategy):
                 None → English texts, intro and labels in the language of the quotes.
             plan_prompt: Custom Jinja2 prompt that asks for an answer plan as JSON, used
                 instead of the bundled plan.txt. Receives question, candidates_block,
-                n_candidates, max_items, max_support and answer_language (the
-                plan_text's language); any other variable raises ConfigurationError.
+                n_candidates, max_items, max_support, answer_language (the
+                plan_text's language) and leads; any other variable raises ConfigurationError.
 
         Raises:
             ConfigurationError: If ``citation_refs_line`` has no [CITATION_REFS], or
@@ -269,7 +269,7 @@ class ContextualTemplate(TemplateStrategy):
         try:
             completion = self._plan_completion(question, candidates, plan)
         except UpstreamError as error:
-            return self._fallback_plan_result(len(candidates), plan.max_items, error.code)
+            return self._fallback_plan_result(len(candidates), plan, error.code)
         return self._plan_result(completion, candidates, plan)
 
     async def generate_plan_result_async(
@@ -279,11 +279,11 @@ class ContextualTemplate(TemplateStrategy):
         try:
             completion = await self._plan_completion_async(question, candidates, plan)
         except UpstreamError as error:
-            return self._fallback_plan_result(len(candidates), plan.max_items, error.code)
+            return self._fallback_plan_result(len(candidates), plan, error.code)
         return self._plan_result(completion, candidates, plan)
 
     def _plan_request(self, question: str, candidates: list[str], plan: PlanConfig) -> tuple[str, dict[str, Any]]:
-        variables = _plan_prompt_variables(question, candidates, plan, self.plan_text.language)
+        variables = _plan_prompt_variables(question, candidates, plan, self._plan_text(plan).language)
         if self.plan_prompt is not None:
             prompt = render_prompt_strict(self.plan_prompt, **variables)
         else:
@@ -314,15 +314,19 @@ class ContextualTemplate(TemplateStrategy):
         try:
             written = plan_from_llm(_llm_plan_model(plan).model_validate_json(completion.text))
         except ValidationError:
-            return self._fallback_plan_result(len(candidates), plan.max_items, "invalid_plan", usage)
+            return self._fallback_plan_result(len(candidates), plan, "invalid_plan", usage)
         valid = validate_plan(written, len(candidates), plan.max_items, plan.max_support)
         if not shows_spans(valid):
-            return self._fallback_plan_result(len(candidates), plan.max_items, "empty_plan", usage)
+            return self._fallback_plan_result(len(candidates), plan, "empty_plan", usage)
         content_logger.debug("Plan: %r", valid)
         return TemplateResult(text="", usage=[usage], plan=valid)
 
+    def _plan_text(self, plan: PlanConfig) -> PlanText:
+        """Return the fixed texts and language of a plan answer: the call's, else this strategy's."""
+        return plan.text or self.plan_text
+
     def _fallback_plan_result(
-        self, candidate_count: int, max_items: int, error_code: str, usage: Usage | None = None
+        self, candidate_count: int, plan: PlanConfig, error_code: str, usage: Usage | None = None
     ) -> TemplateResult:
         _log_fallback(error_code)
         warning = ResultWarning(
@@ -333,7 +337,7 @@ class ContextualTemplate(TemplateStrategy):
             text="",
             usage=[usage] if usage else [],
             warnings=[warning],
-            plan=fallback_plan(candidate_count, max_items, self.plan_text),
+            plan=fallback_plan(candidate_count, plan.max_items, self._plan_text(plan)),
         )
 
     def _usage(self, completion: Completion, spans: list[str]) -> Usage:

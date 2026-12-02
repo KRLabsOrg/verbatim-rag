@@ -228,7 +228,7 @@ from verbatim_core.prompts import load_prompt, list_prompts
 # List available prompts
 list_prompts()
 # ['extraction/default', 'extraction/structured', 'template/aggregate',
-#  'template/fallback', 'template/per_fact']
+#  'template/fallback', 'template/per_fact', 'template/plan']
 
 # Load a prompt template (raw, unrendered)
 template = load_prompt("extraction/default")
@@ -239,7 +239,7 @@ rendered = load_prompt("extraction/default", question="What is X?", documents=".
 
 Prompts are Jinja2 templates supporting variables (`{{ var }}`), conditionals (`{% if %}...{% endif %}`), and any other Jinja2 features. Literal braces (e.g. in JSON examples) pass through without escaping.
 
-All built-in prompts (`LLMClient` extraction, template generation, fallback) load from the prompt bank -- no prompts are hardcoded in Python code.
+The built-in prompts of extraction, template generation, answer plans and the fallback template load from the prompt bank. A few texts are still written in Python: the prompt that writes random-mode templates, the fallback template of `ContextualTemplate` and the English default templates of the static, random and question-specific modes.
 
 ## Template System
 
@@ -313,7 +313,7 @@ tm.strategies["contextual"] = ContextualTemplate(
     client,
     plan_text=german,
     # plan_prompt="...",  # optional own prompt for the JSON plan, with the variables question,
-    #                     # candidates_block, n_candidates, max_items, max_support, answer_language
+    #                     # candidates_block, n_candidates, max_items, max_support, answer_language, leads
 )
 transformer = Transformer(
     extractor,
@@ -340,6 +340,10 @@ Zur Dosierung von Rivaroxaban bei eingeschränkter Nierenfunktion:
 - [1] CrCl 15-49 ml/min: 15 mg einmal täglich. [3]
 - [2] Kontraindiziert bei CrCl < 15 ml/min.
 ```
+
+where [3] is a second source for the first quote. The citations keep the exact span text. With `answer_plan`, a `template_prompt` is not used: it belongs to placeholder templates.
+
+`PlanConfig(leads=True)` lets the LLM write a short sentence before each quote (`QuoteItem.lead`), so the answer reads as text with the quotes in it; a section with leads is laid out as paragraphs. The leads are the LLM's own words: in a test on medical questions some stated things the quote doesn't say, so leave them off where every statement must be a quote.
 
 ### Field Plans
 
@@ -375,8 +379,6 @@ fields = {name: [span.model_dump() for span in spans] for name, spans in answer.
 Each field shows its name in bold and its spans, highest score first, at most `max_spans`. An empty required field shows `PlanText.no_evidence`, and an empty optional field is left out. `answer.field_spans()` gives each field's spans by name: their text, chunk id, offsets and score. A plan of field items only doesn't extract the user's question.
 
 Every extractor fills fields: by default each field's question is extracted on its own. `DecisionModelExtractor` asks all fields in one model call per chunk, with the user's question as the request.
-
-where [3] is a second source for the first quote. The citations keep the exact span text. With `answer_plan`, a `template_prompt` is not used: it belongs to placeholder templates.
 
 Placeholder templates and plans are filled by the same renderer (`verbatim_core.render`), so every template mode writes span text and citation markers the same way.
 

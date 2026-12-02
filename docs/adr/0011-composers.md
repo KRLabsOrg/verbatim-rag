@@ -52,13 +52,13 @@ answer = Transformer(extractor, composer=LLMPlan(client), options=AnswerOptions(
 
 The work is done in steps on `feat/layout-templates`. Each step leaves the tests passing.
 
-0. Fix the bugs and the documentation: the language of LLM plans, `clean_answer` changing span text, the citation precedence, the silent fall back to static, field extraction without the user's question, and the places where the ADRs and the guide differ from the code.
+0. Fix the bugs that don't change valid output, and the documentation: the language of LLM plans, a warning for an unknown `default_mode`, and the places where the ADRs and the guide differ from the code.
 1. Add `AnswerOptions` and `AnswerText`. The old settings are mapped to them.
 2. Add the composer interface and the five composers around the existing code. `TemplateManager` and `template_mode` become a compatibility layer that builds a composer.
 3. Replace the structured mode by `Fields`.
 4. Merge the sync and async code paths, split `extractors.py` into modules, and move the training code (`extractor_models/`, about 1,400 lines) out of the runtime package.
 
-The old API keeps working through the compatibility layer until a release removes it. The version number and the removal are decided at release time.
+Nothing that works today stops working. The old API (`TemplateManager`, `template_mode`, the strategies, `PlanConfig`, `PlanText`, the structured mode) keeps its behaviour and its output through the compatibility layer. Each old entry point warns with `VerbatimDeprecationWarning` and names its new form, and the guide gets a migration section with the old and the new code side by side. The old path gets bug fixes, but no change of its output for valid use. It is removed only in a later release, after at least one release with the warnings; the version numbers are decided at release time. Fixes that change output, such as span text that `clean_answer` alters, are made in the new pipeline only.
 
 ## Consequences
 

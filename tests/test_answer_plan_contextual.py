@@ -269,3 +269,22 @@ class TestPlanPrompt:
         assert f"Write the intro and the labels {expected}" in llm.calls[0]["prompt"]
         assert "complete sentence that introduces the quotes" in llm.calls[0]["prompt"]
         assert "at most 2 supporting quotes per item" in llm.calls[0]["prompt"]
+
+
+def test_the_calls_plan_text_sets_the_language_and_the_fallback_of_an_llm_plan():
+    """PlanConfig(text=...) wins over the strategy's plan_text, in the prompt and in the fallback."""
+    german = GERMAN.model_copy(update={"language": "German"})
+    llm = PlanLLM("not a plan")
+
+    answer = transformer(llm, PlanConfig(max_items=3, text=german), plan_text=PlanText()).transform(
+        "Dosis?", CHUNKS
+    )
+
+    assert "and the labels in German." in llm.calls[0]["prompt"]
+    assert answer.text.startswith("Die Quellen enthalten dazu folgende Aussagen:")
+
+
+def test_an_unknown_default_mode_warns_and_stays_static():
+    with pytest.warns(UserWarning, match="Unknown template mode 'contextal'"):
+        templates = TemplateManager(default_mode="contextal")
+    assert templates.config.template_mode == "static"

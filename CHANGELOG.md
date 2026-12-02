@@ -24,7 +24,7 @@ All notable changes to this project will be documented in this file.
   [ADR 0008](https://github.com/KRLabsOrg/verbatim-rag/blob/main/docs/adr/0008-one-renderer.md)):
   `verbatim_core.plan` has Pydantic models for what an answer shows (an intro, labelled sections
   and quote, rest, references and field items), validation, a deterministic fallback plan and the
-  candidate choice. Field items are validated but not filled yet; they come with #74.
+  candidate choice. Field items are filled by the extractor (see field plans above).
 - `verbatim_core.render`, the one renderer of every answer: `layout_plan` lays a plan out as
   markdown, `TemplateFiller` lays out a placeholder template, and `render` fills either with span
   text and citation markers, numbered in the order they appear or by position.
@@ -62,6 +62,9 @@ All notable changes to this project will be documented in this file.
   `ConfigurationError` with the code `invalid_value`.
 
 ### Fixed
+- An LLM answer plan follows `PlanConfig(text=...)`: the LLM is asked for its language and the
+  fallback intro is its own, also when the contextual strategy has another `plan_text`.
+- `TemplateManager(default_mode=...)` warns about an unknown mode; it still uses static mode.
 - A custom contextual `template_prompt` got an empty quote list when a call had more than 8
   spans, shown and citation-only together: the strategy switched to an aggregate prompt, whose
   variables lack `spans_block`, and Jinja rendered the missing variable as an empty string. The

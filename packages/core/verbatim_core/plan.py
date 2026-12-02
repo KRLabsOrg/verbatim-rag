@@ -115,9 +115,9 @@ class PlanText(_PlanModel):
     fallback_intro: str = "The sources contain these passages:"
     # Before the numbers of cited spans the answer doesn't show, with PlanConfig(show_references=True)
     references_label: str = "Further sources:"
-    # A rest item with no span to show
+    # Not used: kept so that settings which set it stay valid (ADR 0008)
     no_spans: str = "No relevant information found in the provided documents."
-    # A required field item with no span (field items are filled by a later release)
+    # A required field item with no span
     no_evidence: str = "No supporting passage found."
 
 
