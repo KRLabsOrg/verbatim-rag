@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "AnswerPlan",
+    "AnswerText",
     "FieldItem",
     "LLMLedPlan",
     "LLMPlan",
@@ -106,8 +107,8 @@ class AnswerPlan(_PlanModel):
     sections: list[PlanSection] = Field(default_factory=list)
 
 
-class PlanText(_PlanModel):
-    """The language of plan answers: its name, for the LLM, and the fixed texts of the renderer."""
+class AnswerText(_PlanModel):
+    """The language of answers: its name, for the LLM, and the fixed texts of the answer (ADR 0011)."""
 
     # The bundled plan prompt asks for the intro and labels in this language; None: the quotes'
     language: str | None = None
@@ -119,6 +120,10 @@ class PlanText(_PlanModel):
     no_spans: str = "No relevant information found in the provided documents."
     # A required field item with no span
     no_evidence: str = "No supporting passage found."
+
+
+# The name before ADR 0011; the same class
+PlanText = AnswerText
 
 
 class PlanConfig(_PlanModel):

@@ -60,6 +60,8 @@ The work is done in steps on `feat/layout-templates`. Each step leaves the tests
 
 Nothing that works today stops working. The old API (`TemplateManager`, `template_mode`, the strategies, `PlanConfig`, `PlanText`, the structured mode) keeps its behaviour and its output through the compatibility layer. Each old entry point warns with `VerbatimDeprecationWarning` and names its new form, and the guide gets a migration section with the old and the new code side by side. The old path gets bug fixes, but no change of its output for valid use. It is removed only in a later release, after at least one release with the warnings; the version numbers are decided at release time. Fixes that change output, such as span text that `clean_answer` alters, are made in the new pipeline only.
 
+**Status.** Steps 0 to 2 are done. The composers build the settings of the existing plan and placeholder paths, so their answers are the same as the older form's for the same settings (a test checks this). Removing the strategies and the manager from those paths, so that the composers lay out the answer themselves, is the next part of step 2.
+
 ## Consequences
 
 - A developer learns one pipeline, five composers and one options object, instead of template modes, strategies, a manager and three configuration objects.

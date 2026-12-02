@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- Composers ([ADR 0011](https://github.com/KRLabsOrg/verbatim-rag/blob/main/docs/adr/0011-composers.md)):
+  `Transformer(extractor, composer=..., options=AnswerOptions(...))`. A composer decides who shapes
+  the answer: `Fixed` (your template, or one chosen by the question), `Fields` (your plan of field
+  items), `LLMPlan` (the LLM's validated JSON plan, optionally with `leads`) and `LLMTemplate` (the
+  LLM's free text with placeholders). `AnswerOptions` holds the fixed texts and language
+  (`AnswerText`, the new name of `PlanText`), the citation markers and one set of limits. The
+  older form with a `TemplateManager` and a `TransformConfig` works as before and gives the same
+  answers. The composers, the plan models, `LLMClient`, `LLMSpanExtractor` and the decision-model
+  extractor are exported from `verbatim_core`.
 - Leads in answer plans: with `PlanConfig(leads=True)` the LLM may write a short sentence before
   each quote (`QuoteItem.lead`), and a section with leads renders as paragraphs instead of a list.
   Off by default. In a test on 11 medical questions the leads read better but sometimes stated

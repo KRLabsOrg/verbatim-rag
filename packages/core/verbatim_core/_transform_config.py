@@ -31,9 +31,14 @@ class TransformConfig(BaseModel):
     @field_validator("citation_format")
     @classmethod
     def validate_citation_format(cls, citation_format: str) -> str:
-        try:
-            citation_format.format(number=1, span_id="1")
-        except (KeyError, IndexError, ValueError) as e:
-            msg = "citation_format may use only {number} and {span_id}"
-            raise ValueError(msg) from e
-        return citation_format
+        return check_citation_format(citation_format)
+
+
+def check_citation_format(citation_format: str) -> str:
+    """Return the citation format, or raise ValueError if it uses more than {number} and {span_id}."""
+    try:
+        citation_format.format(number=1, span_id="1")
+    except (KeyError, IndexError, ValueError) as e:
+        msg = "citation_format may use only {number} and {span_id}"
+        raise ValueError(msg) from e
+    return citation_format

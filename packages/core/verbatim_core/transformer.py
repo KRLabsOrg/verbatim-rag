@@ -35,6 +35,7 @@ from verbatim_core.types import Answer, AnswerCitation, Chunk, ExtractedSpan, Ex
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterator, Sequence
 
+    from verbatim_core.compose import AnswerOptions, Composer
     from verbatim_core.extractors import SpanExtractor
     from verbatim_core.templates import TemplateManager
     from verbatim_core.templates.base import TemplateStrategy
@@ -71,30 +72,52 @@ TransformEvent = SpansEvent | AnswerEvent
 class Transformer:
     """Turn a question and chunks into a cited answer, built from spans of the chunks.
 
-    The first spans fill the template of the answer, and every span gets one citation that points
-    at it by chunk id and offsets. One transformer can serve concurrent calls: the settings of a
-    call come in its config, and nothing is set on the transformer between calls.
+    The extractor finds the spans, a composer lays out the answer (ADR 0011), and every span gets
+    one citation that points at it by chunk id and offsets. One transformer can serve concurrent
+    calls: nothing is set on it between calls.
+
+        Transformer(extractor, composer=LLMPlan(client), options=AnswerOptions(...))
+
+    The older form, ``Transformer(extractor, templates, config=TransformConfig(...))`` with a
+    `TemplateManager`, works as before.
     """
 
     def __init__(
         self,
         extractor: SpanExtractor[Any],
-        templates: TemplateManager,
+        templates: TemplateManager | None = None,
         *,
         config: TransformConfig | None = None,
+        composer: Composer | None = None,
+        options: AnswerOptions | None = None,
     ) -> None:
-        """Build a transformer from an extractor and the templates of the answers.
+        """Build a transformer from an extractor and a composer, or from the older templates.
 
         :param extractor: Extracts the spans of the chunks
-        :param templates: The templates the answers are written with
-        :param config: The settings of a call, unless the call passes its own. Without it, the
-            templates' settings are the default.
-        :raises ConfigurationError: If the config is not a TransformConfig, or asks for structured
-            template mode
+        :param templates: The older form: the templates the answers are written with
+        :param config: The older form: the settings of a call, unless the call passes its own.
+            Without it, the templates' settings are the default.
+        :param composer: Lays out the answers; `Fixed()` when neither it nor templates is given
+        :param options: The answers' texts, citation markers and limits, unless a call passes its own
+        :raises ConfigurationError: If templates and a composer are both given, or config and
+            options are mixed with the other form; if the config is not a TransformConfig, or asks
+            for structured template mode
         """
+        from verbatim_core.compose import AnswerOptions, Fixed  # noqa: PLC0415  # compose imports templates
+
+        if templates is not None and (composer is not None or options is not None):
+            msg = "Give a composer and options, or templates and a config, not both."
+            raise ConfigurationError(msg, code="invalid_value")
+        if templates is None and config is not None:
+            msg = "A config goes with templates; with a composer, pass options=AnswerOptions(...)."
+            raise ConfigurationError(msg, code="invalid_value")
         self.extractor = extractor
         self.templates = templates
+        self.composer = None if templates is not None else composer or Fixed()
+        self.options = options or AnswerOptions()
         self._config = None if config is None else _default_config(config, TransformConfig)
+        if templates is None:
+            return
         # Templates in structured mode raise at the call: VerbatimRAG answers structured
         # questions itself with the same templates (ADR 0004).
         if self._config is not None and self._config.template_mode == "structured":
@@ -104,54 +127,101 @@ class Transformer:
 
     @property
     def config(self) -> TransformConfig:
-        """The settings of a call that passes none: the config given, else the templates'."""
-        return self._config if self._config is not None else self.templates.config
+        """The older form's settings of a call that passes none: the config given, else the templates'.
 
-    def transform(self, question: str, chunks: Sequence[Chunk], *, config: TransformConfig | None = None) -> Answer:
+        With a composer, the config the composer and the options make.
+        """
+        if self.composer is not None:
+            return self.composer._call(self.options)[0]  # noqa: SLF001  # the composer's own config
+        if self._config is not None:
+            return self._config
+        return cast("TemplateManager", self.templates).config
+
+    def transform(
+        self,
+        question: str,
+        chunks: Sequence[Chunk],
+        *,
+        config: TransformConfig | None = None,
+        composer: Composer | None = None,
+        options: AnswerOptions | None = None,
+    ) -> Answer:
         """Write a cited answer to the question from the chunks.
 
         :param question: The question
         :param chunks: Chunks with unique ids
-        :param config: Replaces the transformer's default config for this call
+        :param config: The older form: replaces the transformer's default config for this call
+        :param composer: Replaces the transformer's composer for this call
+        :param options: Replaces the transformer's options for this call
         :return: The answer, with its citations, spans, usage and warnings
         :raises InvalidInputError: If two chunks share an id, or the config is of the wrong type
             or asks for structured template mode
         :raises UpstreamError: If a service the extractor calls fails
         :raises ConfigurationError: If a service rejects its key, model or quota
         """
-        config, strategy = self._call_settings(config)
+        config, strategy = self._call_settings(config, composer, options)
         *_, answer_event = self._events(question, chunks, config, strategy)
         # The last event is always the answer.
         return cast("AnswerEvent", answer_event).answer
 
     async def atransform(
-        self, question: str, chunks: Sequence[Chunk], *, config: TransformConfig | None = None
+        self,
+        question: str,
+        chunks: Sequence[Chunk],
+        *,
+        config: TransformConfig | None = None,
+        composer: Composer | None = None,
+        options: AnswerOptions | None = None,
     ) -> Answer:
         """Async version of `transform`."""
-        config, strategy = self._call_settings(config)
+        config, strategy = self._call_settings(config, composer, options)
         events = [event async for event in self._aevents(question, chunks, config, strategy)]
         return cast("AnswerEvent", events[-1]).answer
 
     def stream(
-        self, question: str, chunks: Sequence[Chunk], *, config: TransformConfig | None = None
+        self,
+        question: str,
+        chunks: Sequence[Chunk],
+        *,
+        config: TransformConfig | None = None,
+        composer: Composer | None = None,
+        options: AnswerOptions | None = None,
     ) -> Iterator[TransformEvent]:
         """Write the answer of `transform` as events: the spans, then the answer.
 
         :raises InvalidInputError: When called, if the config is of the wrong type or asks for
             structured template mode. The other errors of `transform` come from the iteration.
         """
-        config, strategy = self._call_settings(config)
+        config, strategy = self._call_settings(config, composer, options)
         return self._events(question, chunks, config, strategy)
 
     def astream(
-        self, question: str, chunks: Sequence[Chunk], *, config: TransformConfig | None = None
+        self,
+        question: str,
+        chunks: Sequence[Chunk],
+        *,
+        config: TransformConfig | None = None,
+        composer: Composer | None = None,
+        options: AnswerOptions | None = None,
     ) -> AsyncIterator[TransformEvent]:
         """Async version of `stream`."""
-        config, strategy = self._call_settings(config)
+        config, strategy = self._call_settings(config, composer, options)
         return self._aevents(question, chunks, config, strategy)
 
-    def _call_settings(self, config: TransformConfig | None) -> tuple[TransformConfig, TemplateStrategy]:
+    def _call_settings(
+        self, config: TransformConfig | None, composer: Composer | None, options: AnswerOptions | None
+    ) -> tuple[TransformConfig, TemplateStrategy]:
         """Return the config and the template strategy of one call."""
+        if composer is not None or options is not None or self.templates is None:
+            if config is not None:
+                msg = "A call passes a config with templates, or a composer and options, not both."
+                raise InvalidInputError(msg, code="invalid_value", param="config")
+            call_composer = composer or self.composer
+            if call_composer is None:
+                msg = "This transformer has templates; pass a composer with the options."
+                raise InvalidInputError(msg, code="invalid_value", param="options")
+            return call_composer._call(options or self.options)  # noqa: SLF001  # the composer's own settings
+        templates = self.templates
         call_config = _call_config(config, self.config, TransformConfig)
         if call_config.template_mode == "structured":
             if config is None:
@@ -159,13 +229,13 @@ class Transformer:
                 raise ConfigurationError(_STRUCTURED_MODE_UNSUPPORTED, code="invalid_value")
             raise InvalidInputError(_STRUCTURED_MODE_UNSUPPORTED, code="invalid_value", param="config.template_mode")
 
-        strategy = self.templates.strategy(call_config.template_mode)
+        strategy = templates.strategy(call_config.template_mode)
         if strategy is None:
             # Only contextual mode needs a client. Until the deprecation window ends, it falls
             # back to static templates.
             warn_contextual_without_client()
             # Static mode needs no client, so it always has a strategy.
-            strategy = cast("TemplateStrategy", self.templates.strategy("static"))
+            strategy = cast("TemplateStrategy", templates.strategy("static"))
         return call_config, strategy
 
     def _events(

@@ -4,20 +4,13 @@ The `verbatim_core` package provides RAG-agnostic verbatim span extraction. It w
 
 ## Transformer
 
-Writes a cited answer from a question and chunks you pass in, without an index. Pass the extractor and the templates it uses:
+Writes a cited answer from a question and chunks you pass in, without an index. An extractor finds the spans, and a composer lays out the answer ([ADR 0011](https://github.com/KRLabsOrg/verbatim-rag/blob/main/docs/adr/0011-composers.md)):
 
 ```python
-from verbatim_core import Chunk, TransformConfig, Transformer
-from verbatim_core.extractors import LLMSpanExtractor
-from verbatim_core.llm_client import LLMClient
-from verbatim_core.templates import TemplateManager
+from verbatim_core import AnswerOptions, Chunk, LLMClient, LLMPlan, LLMSpanExtractor, Transformer
 
 client = LLMClient(model="gpt-4o-mini")
-transformer = Transformer(
-    LLMSpanExtractor(client),
-    TemplateManager(llm_client=client),
-    config=TransformConfig(template_mode="contextual", max_display_spans=5),
-)
+transformer = Transformer(LLMSpanExtractor(client), composer=LLMPlan(client), options=AnswerOptions(max_quotes=5))
 
 answer = transformer.transform(
     "What methodology was used?",
@@ -31,9 +24,65 @@ for citation in answer.citations:
     print(citation.number, citation.type, citation.chunk_id, citation.start, citation.end)
 ```
 
-Each span of the answer gets one citation, which points at the span by chunk id and offsets. The first `max_display_spans` spans fill the template, and the citations of the spans the answer shows are marked `display`; the others are cited for reference only. In random template mode the template is chosen by the question and the config's `seed`, so the same question gets the same template. `answer.usage` lists the extractor's work and, when a template LLM ran, the LLM's, and `answer.warnings` says what made the answer less complete, such as a quote that couldn't be located or a template that fell back to the fallback template.
+### Composers
 
-A `config` passed to a call replaces the transformer's default config for that call only, so one transformer can serve concurrent requests. `atransform` is the async version. `stream` and `astream` yield a `spans` event once the spans are extracted, then an `answer` event with the same `Answer` that `transform` returns:
+A composer decides who shapes the answer, and how freely. Quote text always comes from the chunks; only the text around the quotes differs. From strict to free:
+
+| Composer | Who shapes the answer |
+|---|---|
+| `Fixed(template)` | You: a placeholder template. `Fixed.any_of(templates)` chooses one by the question, `Fixed.by_example(templates, embedder)` the one whose example questions are closest. `Fixed()` shows the intro of `AnswerText`, then the quotes. |
+| `Fields(plan)` | You: a plan of field items, each a named question the extractor answers from the chunks. Works with any extractor, a decision model such as Vela included. See [Field Plans](#field-plans). |
+| `LLMPlan(client)` | The LLM chooses, orders and labels the quotes as a JSON plan, which the library validates. See [Answer Plans](#answer-plans). |
+| `LLMPlan(client, leads=True)` | As above, and the LLM writes a short sentence before each quote. |
+| `LLMTemplate(client)` | The LLM writes free text with `[SPAN_n]` placeholders, which the library fills with the quotes. |
+
+Any extractor works with any composer. `LLMPlan` and `LLMTemplate` take your own Jinja2 `prompt` and a `system_prompt`.
+
+`AnswerOptions` holds what every composer shares:
+
+```python
+from verbatim_core import AnswerOptions, AnswerText
+
+options = AnswerOptions(
+    text=AnswerText(  # the language and the fixed texts of the answer
+        language="German",  # the LLM writes its intro, labels and leads in it
+        fallback_intro="Die Quellen enthalten dazu folgende Aussagen:",
+        references_label="Weitere Belege:",
+        no_evidence="Keine Belegstelle gefunden.",
+    ),
+    citation_mode="inline",  # or "hidden"
+    citation_format="[{number}]",  # with {number} and {span_id}
+    max_quotes=6,  # the quotes the answer shows; the other spans are cited for reference only
+    max_candidates=20,  # the spans an LLM plan chooses from
+    max_support=2,  # further sources an LLM plan cites next to a quote
+    compact_quotes=True,  # quotes of a plan without the source page's line breaks
+    show_references=False,  # list the spans a plan doesn't show after the answer
+)
+```
+
+A call can pass its own `composer` and `options`, so one transformer can serve concurrent requests with different settings.
+
+### The older form: templates and a config
+
+`Transformer(extractor, templates, config=TransformConfig(...))` with a `TemplateManager` works as before and gives the same answers. The rest of this guide's template sections describe it. New code should use composers:
+
+| Older form | Composer |
+|---|---|
+| `TransformConfig(template_mode="static")`, `tm.use_static_mode(template=t)` | `Fixed(t)` |
+| `template_mode="random"` with templates and `seed` | `Fixed.any_of(templates, seed=...)` |
+| `template_mode="question_specific"` | `Fixed.by_example(templates, embedder)` |
+| `template_mode="contextual"` | `LLMTemplate(client)` |
+| `template_mode="contextual", answer_plan=PlanConfig(...)` | `LLMPlan(client)` with `AnswerOptions` |
+| `answer_plan=PlanConfig(plan=AnswerPlan(...))` | `Fields(plan)` |
+| `PlanText`, `ContextualTemplate(plan_text=...)`, `citation_refs_line`, `fallback_template` | `AnswerOptions(text=AnswerText(...))` |
+| `max_display_spans`, `PlanConfig.max_items` | `AnswerOptions(max_quotes=...)` |
+| `citation_mode`, `citation_format` on the config or a strategy | `AnswerOptions(citation_mode=..., citation_format=...)` |
+
+`AnswerText` is the class `PlanText` was; the old name still works. With a composer, repeated spans (the same sentence in two textbooks) are always left out before the quotes are chosen.
+
+Each span of the answer gets one citation, which points at the span by chunk id and offsets. The first `max_quotes` (`max_display_spans` in the older form) spans fill the template, and the citations of the spans the answer shows are marked `display`; the others are cited for reference only. In random template mode the template is chosen by the question and the config's `seed`, so the same question gets the same template. `answer.usage` lists the extractor's work and, when a template LLM ran, the LLM's, and `answer.warnings` says what made the answer less complete, such as a quote that couldn't be located or a template that fell back to the fallback template.
+
+A `composer` and `options` (or, in the older form, a `config`) passed to a call replace the transformer's for that call only, so one transformer can serve concurrent requests. `atransform` is the async version. `stream` and `astream` yield a `spans` event once the spans are extracted, then an `answer` event with the same `Answer` that `transform` returns:
 
 ```python
 for event in transformer.stream(question, chunks):
