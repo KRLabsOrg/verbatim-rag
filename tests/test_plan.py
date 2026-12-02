@@ -6,6 +6,7 @@ from verbatim_core import InvalidInputError
 from verbatim_core.plan import (
     AnswerPlan,
     FieldItem,
+    LLMLedPlan,
     LLMPlan,
     PlanSection,
     PlanText,
@@ -295,3 +296,38 @@ class TestMaxSupport:
 
         assert valid.sections[0].items == [QuoteItem(spans=[1, 2, 3])]
         assert render_plan(valid, SPANS).text == "- [1] Reduce the dose to 15 mg. [2] [3]"
+
+
+def test_a_led_plan_reads_as_text_with_the_quotes_in_it():
+    """With leads, a section's items are paragraphs: the LLM's sentence, then the quote."""
+    written = plan_from_llm(
+        LLMLedPlan.model_validate(
+            {
+                "intro": "Zur Gicht:",
+                "sections": [
+                    {
+                        "label": None,
+                        "items": [
+                            {"lead": " Im Anfall heißt es: ", "spans": [2]},
+                            {"lead": None, "spans": [1]},
+                        ],
+                    }
+                ],
+            }
+        )
+    )
+    plan = renumber_plan(validate_plan(written, 2), [1, 2])
+    assert [item.lead for item in plan.sections[0].items] == ["Im Anfall heißt es:", None]
+    text = render(layout_plan(plan, ["Allopurinol.", "NSAR."]), ["Allopurinol.", "NSAR."]).text
+    assert text == "Zur Gicht:\n\nIm Anfall heißt es: [1] NSAR.\n\n[2] Allopurinol."
+
+
+def test_a_plan_without_leads_ignores_none():
+    """The plan an LLM writes without leads has no lead field and stays a list."""
+    plan = plan_from_llm(
+        LLMPlan.model_validate(
+            {"intro": None, "sections": [{"label": None, "items": [{"spans": [1]}]}]}
+        )
+    )
+    assert plan.sections[0].items[0].lead is None
+    assert render(layout_plan(plan, ["A."]), ["A."]).text == "- [1] A."

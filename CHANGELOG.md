@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- Leads in answer plans: with `PlanConfig(leads=True)` the LLM may write a short sentence before
+  each quote (`QuoteItem.lead`), and a section with leads renders as paragraphs instead of a list.
+  Off by default. In a test on 11 medical questions the leads read better but sometimes stated
+  things the quote doesn't say, so keep them off where every statement must be a quote.
 - Field plans ([ADR 0010](https://github.com/KRLabsOrg/verbatim-rag/blob/main/docs/adr/0010-field-plans.md), #74):
   `PlanConfig(plan=AnswerPlan(...))` answers from a plan you write, in any template mode, without
   an LLM. Its field items are filled by the extractor (`SpanExtractor.extract_fields`, one

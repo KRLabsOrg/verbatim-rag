@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 __all__ = [
     "AnswerPlan",
     "FieldItem",
+    "LLMLedPlan",
     "LLMPlan",
     "PlanConfig",
     "PlanSection",
@@ -52,6 +53,8 @@ class QuoteItem(_PlanModel):
 
     kind: Literal["quote"] = "quote"
     spans: list[PositiveInt] = Field(min_length=1)
+    # The LLM's own sentence before the quote, which leads to it (PlanConfig.leads). Never quote text.
+    lead: str | None = None
 
 
 class RestItem(_PlanModel):
@@ -137,6 +140,10 @@ class PlanConfig(_PlanModel):
     plan: AnswerPlan | None = None
     # The fixed texts of the answer. None: the contextual strategy's plan_text, else English.
     text: PlanText | None = None
+    # The LLM may write a sentence before each quote that leads to it, so the answer reads as
+    # text with the quotes in it; the items of a section with leads are paragraphs, not a list.
+    # False: the LLM writes the intro and the labels only.
+    leads: bool = False
 
 
 class _LLMItem(_PlanModel):
@@ -155,13 +162,33 @@ class LLMPlan(_PlanModel):
     sections: list[_LLMSection]
 
 
-def plan_from_llm(plan: LLMPlan) -> AnswerPlan:
+class _LLMLedItem(_PlanModel):
+    lead: str | None
+    spans: list[int]
+
+
+class _LLMLedSection(_PlanModel):
+    label: str | None
+    items: list[_LLMLedItem]
+
+
+class LLMLedPlan(_PlanModel):
+    """The plan an LLM writes with `PlanConfig(leads=True)`: an item may lead to its quote."""
+
+    intro: str | None
+    sections: list[_LLMLedSection]
+
+
+def plan_from_llm(plan: LLMPlan | LLMLedPlan) -> AnswerPlan:
     """Return the answer plan of an LLM's plan, not yet validated against the spans."""
     sections = [
         PlanSection(
             label=_text_or_none(section.label),
             items=[
-                QuoteItem(spans=[n for n in item.spans if n > 0])
+                QuoteItem(
+                    spans=[n for n in item.spans if n > 0],
+                    lead=_text_or_none(item.lead) if isinstance(item, _LLMLedItem) else None,
+                )
                 for item in section.items
                 if any(n > 0 for n in item.spans)
             ],
@@ -200,7 +227,7 @@ def validate_plan(
                     continue
                 used.update(numbers)
                 shown += 1
-                items.append(QuoteItem(spans=numbers))
+                items.append(item.model_copy(update={"spans": numbers}))
             elif isinstance(item, RestItem) and max_items is not None:
                 left = max_items - shown
                 if left <= 0:
@@ -244,7 +271,7 @@ def renumber_plan(plan: AnswerPlan, numbers: Sequence[int]) -> AnswerPlan:
         items: list[QuoteItem | RestItem | ReferencesItem | FieldItem] = []
         for item in section.items:
             if isinstance(item, QuoteItem):
-                items.append(QuoteItem(spans=renumber(item.spans)))
+                items.append(item.model_copy(update={"spans": renumber(item.spans)}))
             elif isinstance(item, ReferencesItem) and item.spans is not None:
                 items.append(ReferencesItem(spans=renumber(item.spans)))
             elif isinstance(item, FieldItem) and item.spans is not None:

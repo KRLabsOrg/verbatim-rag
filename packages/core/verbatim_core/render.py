@@ -95,6 +95,9 @@ def layout_plan(
 ) -> Layout:
     """Lay out a validated plan as markdown: the intro, a bold line per label, a list item per quote.
 
+    In a section where a quote item has a lead, every item is a paragraph instead, and a quote
+    follows its lead in the same paragraph.
+
     A rest item shows, in order, the spans among the first ``shown_limit`` (all by default) that no
     quote or field item uses, each as a list item. A references item without spans cites the spans
     the plan doesn't show or support. A field item is a list item that starts with its name in
@@ -131,9 +134,11 @@ def layout_plan(
         block([plan.intro])
     for section in plan.sections:
         lines: list[Layout] = []
+        led = any(isinstance(item, QuoteItem) and bool(item.lead) for item in section.items)
         for item in section.items:
             if isinstance(item, QuoteItem) and has_text[item.spans[0] - 1]:
-                lines.append(["- ", Quote(tuple(item.spans))])
+                start = f"{item.lead} " if bool(item.lead) else "" if led else "- "
+                lines.append([start, Quote(tuple(item.spans))])
             elif isinstance(item, RestItem):
                 lines.extend(["- ", Quote((n,))] for n in rest[place])
             elif isinstance(item, ReferencesItem) and (refs := tuple(item.spans or unused)):
@@ -144,7 +149,8 @@ def layout_plan(
         if lines:
             if bool(section.label):
                 lines.insert(0, [f"**{section.label}**"])
-            block([piece for i, line in enumerate(lines) for piece in (["\n"] if i else []) + line])
+            gap = "\n\n" if led else "\n"
+            block([piece for i, line in enumerate(lines) for piece in ([gap] if i else []) + line])
     return layout
 
 

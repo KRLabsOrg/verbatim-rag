@@ -15,6 +15,7 @@ from verbatim_core._logging import content_logger
 from verbatim_core.errors import ConfigurationError, UpstreamError
 from verbatim_core.llm_client import Completion, LLMClient, _acall_old_client, _call_old_client, _replaces
 from verbatim_core.plan import (
+    LLMLedPlan,
     LLMPlan,
     PlanConfig,
     PlanText,
@@ -287,7 +288,7 @@ class ContextualTemplate(TemplateStrategy):
             prompt = render_prompt_strict(self.plan_prompt, **variables)
         else:
             prompt = load_prompt("template/plan", **variables)
-        return prompt, {"name": "answer_plan", "schema": LLMPlan.model_json_schema()}
+        return prompt, {"name": "answer_plan", "schema": _llm_plan_model(plan).model_json_schema()}
 
     def _plan_completion(self, question: str, candidates: list[str], plan: PlanConfig) -> Completion:
         prompt, schema = self._plan_request(question, candidates, plan)
@@ -311,7 +312,7 @@ class ContextualTemplate(TemplateStrategy):
     def _plan_result(self, completion: Completion, candidates: list[str], plan: PlanConfig) -> TemplateResult:
         usage = self._usage(completion, candidates)
         try:
-            written = plan_from_llm(LLMPlan.model_validate_json(completion.text))
+            written = plan_from_llm(_llm_plan_model(plan).model_validate_json(completion.text))
         except ValidationError:
             return self._fallback_plan_result(len(candidates), plan.max_items, "invalid_plan", usage)
         valid = validate_plan(written, len(candidates), plan.max_items, plan.max_support)
@@ -521,6 +522,11 @@ def _log_fallback(error_code: str | None) -> None:
     )
 
 
+def _llm_plan_model(plan: PlanConfig) -> type[LLMPlan] | type[LLMLedPlan]:
+    """Return the shape of the plan the LLM writes: with a lead per item or without."""
+    return LLMLedPlan if plan.leads else LLMPlan
+
+
 def _plan_prompt_variables(
     question: str, candidates: list[str], plan: PlanConfig, answer_language: str | None
 ) -> dict[str, object]:
@@ -532,4 +538,5 @@ def _plan_prompt_variables(
         "max_items": plan.max_items,
         "max_support": plan.max_support,
         "answer_language": answer_language,
+        "leads": plan.leads,
     }
