@@ -3,18 +3,20 @@
 import json
 from types import SimpleNamespace
 
+import httpx2
 import openai
 import pytest
 from verbatim_core import ConfigurationError, UpstreamError
 
-# Stand-ins for the HTTP request and response, whose library differs between openai releases.
-REQUEST = SimpleNamespace(method="POST", url="https://llm.example/v1/chat/completions")
+# Real request and response objects of the HTTP library openai uses: newer releases read
+# more of them (headers, history) than a stand-in carries.
+REQUEST = httpx2.Request("POST", "https://llm.example/v1/chat/completions")
 # Providers quote part of a rejected key in their message.
 PROVIDER_MESSAGE = "Incorrect API key provided: sk-abc***xyz"
 
 
 def http_response(status, headers=None):
-    return SimpleNamespace(status_code=status, headers=headers or {}, request=REQUEST)
+    return httpx2.Response(status, headers=headers or {}, request=REQUEST)
 
 
 def status_error(error_class, status, code=None, headers=None):
