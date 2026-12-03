@@ -7,6 +7,7 @@ including mode selection, persistence, and processing workflows.
 import json
 import logging
 import os
+import warnings
 from pathlib import Path
 from typing import Any, cast
 
@@ -60,6 +61,13 @@ class TemplateManager:
 
         # Validate initial mode
         mode = default_mode if default_mode in self.strategies else "static"
+        if mode != default_mode:
+            # kept as static, as before; a warning, so a typo doesn't go unnoticed
+            warnings.warn(
+                f"Unknown template mode {default_mode!r}, using 'static'. Known modes: {', '.join(self.strategies)}.",
+                UserWarning,
+                stacklevel=2,
+            )
         if self.strategies[mode] is None:
             warn_contextual_without_client()
             mode = "static"
