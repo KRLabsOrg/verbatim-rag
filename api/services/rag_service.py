@@ -3,7 +3,7 @@ RAG service implementation for the API layer
 """
 
 import logging
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 
 from verbatim_core.templates import TemplateManager
 
@@ -43,7 +43,7 @@ class APIService:
             response = self.rag.query(question, k=k, hybrid_weights=hybrid_weights, rrf_k=rrf_k)
             return response
         except Exception as e:
-            logger.error(f"Query execution failed: {e}")
+            logger.error("Query execution failed: %s", getattr(e, "code", None) or type(e).__name__)
             raise
 
     async def query_async(
@@ -53,15 +53,25 @@ class APIService:
         k: Optional[int] = None,
         hybrid_weights: Optional[Dict[str, float]] = None,
         rrf_k: int = 60,
+        filter: Optional[str] = None,
+        search_params: Optional[Dict[str, Any]] = None,
     ) -> QueryResponse:
         """Execute an async query through the RAG system"""
         try:
             response = await self.rag.query_async(
-                question, k=k, hybrid_weights=hybrid_weights, rrf_k=rrf_k
+                question,
+                k=k,
+                hybrid_weights=hybrid_weights,
+                rrf_k=rrf_k,
+                filter=filter,
+                search_params=search_params,
             )
             return response
         except Exception as e:
-            logger.error(f"Async query execution failed: {e}")
+            logger.error(
+                "Async query execution failed: %s",
+                getattr(e, "code", None) or type(e).__name__,
+            )
             raise
 
     def get_templates(self) -> list:

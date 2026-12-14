@@ -5,6 +5,7 @@ Decoupled from RAG logic with proper dependency injection.
 
 import json
 import logging
+import math
 import os
 import sys
 from contextlib import asynccontextmanager
@@ -12,6 +13,7 @@ from typing import Annotated, Any, Optional
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.responses import StreamingResponse as FastAPIStreamingResponse
 from pydantic import BaseModel, Field
 
@@ -31,7 +33,13 @@ except ImportError as e:
     print(f"Error importing verbatim_rag: {e}")
     sys.exit(1)
 
-from verbatim_core import InvalidInputError, Transformer
+from verbatim_core import (
+    ConfigurationError,
+    InvalidInputError,
+    Transformer,
+    UpstreamError,
+    VerbatimError,
+)
 from verbatim_core._context import _chunks_from_context
 from verbatim_core.response_builder import ResponseBuilder
 
@@ -199,6 +207,42 @@ async def get_status(
         return StatusResponse(resources_loaded=False, message=f"System error: {str(e)}")
 
 
+def _error_response(error: Exception, action: str) -> JSONResponse:
+    """Map library errors by type to HTTP status codes, keeping the error code and hiding provider messages."""
+    if isinstance(error, InvalidInputError):
+        return JSONResponse(
+            status_code=400,
+            content={"detail": str(error), "code": error.code},
+        )
+    if isinstance(error, ValueError):
+        return JSONResponse(
+            status_code=400,
+            content={"detail": str(error), "code": "invalid_input"},
+        )
+    if isinstance(error, UpstreamError):
+        logger.error("%s failed: %s", action, error.code)
+        status_code = 503 if error.retryable else 502
+        headers = None
+        if error.retryable and error.retry_after is not None and math.isfinite(error.retry_after):
+            headers = {"Retry-After": str(max(0, math.ceil(error.retry_after)))}
+        return JSONResponse(
+            status_code=status_code,
+            content={"detail": f"{action} failed", "code": error.code},
+            headers=headers,
+        )
+    if isinstance(error, (ConfigurationError, VerbatimError)):
+        logger.error("%s failed: %s", action, error.code)
+        return JSONResponse(
+            status_code=500,
+            content={"detail": f"{action} failed", "code": error.code},
+        )
+    logger.error("%s failed: %s", action, type(error).__name__)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"{action} failed", "code": "internal_error"},
+    )
+
+
 @app.post("/api/query", response_model=QueryResponse)
 async def query_endpoint(
     request: QueryRequestModel,
@@ -229,11 +273,8 @@ async def query_endpoint(
         )
 
         return response
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.error(f"Query failed: {e}")
-        raise HTTPException(status_code=500, detail="Query failed")
+        return _error_response(e, "Query")
 
 
 @app.post("/api/query_async", response_model=QueryResponse)
@@ -256,8 +297,7 @@ async def query_async_endpoint(
         )
         return response
     except Exception as e:
-        logger.error(f"Async query failed: {e}")
-        raise HTTPException(status_code=500, detail="Async query failed")
+        return _error_response(e, "Async query")
 
 
 @app.post("/api/transform/verbatim", response_model=QueryResponse)
@@ -274,12 +314,8 @@ async def verbatim_transform_endpoint(
         chunks = _chunks_from_context([item.model_dump() for item in request.context])
         answer = await transformer.atransform(request.question, chunks)
         return ResponseBuilder().build_from_answer(request.question, answer, chunks)
-    except InvalidInputError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:  # the application boundary: any other failure is a 500
-        # The error code or class only: a message may quote the request.
-        logger.error("Verbatim transform failed: %s", getattr(e, "code", None) or type(e).__name__)
-        raise HTTPException(status_code=500, detail="Verbatim transform failed")
+    except Exception as e:
+        return _error_response(e, "Verbatim transform")
 
 
 @app.post("/api/query/async", response_model=QueryResponse)
@@ -313,11 +349,8 @@ async def query_async_slash_endpoint(
 
         return response
 
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.error(f"Async query failed: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
+        return _error_response(e, "Async query")
 
 
 @app.get("/api/templates", response_model=TemplateListResponse)
@@ -346,8 +379,8 @@ async def query_stream_endpoint(
     """
     try:
         api_service.validate_query_request(request.question)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    except (InvalidInputError, ValueError) as e:
+        return _error_response(e, "Stream query")
 
     events = rag.query_stream(
         request.question,

@@ -441,7 +441,7 @@ class TestAPITransformRouteErrors:
 
         assert response.status_code == 400
 
-    def test_a_failed_llm_call_is_a_server_error_logged_by_its_code(self, client, caplog):
+    def test_a_failed_llm_call_is_a_bad_gateway_logged_by_its_code(self, client, caplog):
         from api.app import app
         from api.dependencies import get_transformer
 
@@ -454,7 +454,8 @@ class TestAPITransformRouteErrors:
 
         response = client.post("/api/transform/verbatim", json=request)
 
-        assert response.status_code == 500
+        assert response.status_code == 502
+        assert response.json() == {"detail": "Verbatim transform failed", "code": "timeout"}
         assert [
             record.getMessage() for record in caplog.records if record.levelname == "ERROR"
         ] == ["Verbatim transform failed: timeout"]
