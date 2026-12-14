@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- **API Error Status Mapping**: Query and verbatim transform routes (`api/app.py`) now map library errors by type instead of returning 500 for upstream and input failures: retryable `UpstreamError` returns `503` (with `Retry-After` when available), non-retryable `UpstreamError` returns `502`, `InvalidInputError` returns `400`, and `ConfigurationError` or unexpected failures return `500`, preserving the error `code` in the JSON body without exposing provider messages ([#120](https://github.com/KRLabsOrg/verbatim-rag/issues/120)).
+
 ## [0.3.0] - 2026-11-10
 
 0.3.0 adds a stateless core. Extractors return spans with their chunk ids and offsets, and a
