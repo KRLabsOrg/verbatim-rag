@@ -57,7 +57,9 @@ class MarkdownChunkerProvider(ChunkerProvider):
         Initialize markdown chunker.
 
         Args:
-            split_levels: Which header levels become chunks (default: H1-H4)
+            split_levels: Which header levels become chunks (default: H1-H4). A section of
+                         another level stays in the chunk it is nested in, or gets its own
+                         chunk when there is none
             include_preamble: Include text before first header as chunk
             min_chunk_size: Minimum chunk size in characters. Tiny chunks are merged
                            with the next chunk until >= min_chunk_size. Default: None (no merging)
@@ -179,13 +181,16 @@ class MarkdownChunkerProvider(ChunkerProvider):
             # current header becomes top of stack
             stack.append(h)
 
-            # only chunk chosen levels
-            if h["level"] not in split_levels:
-                continue
-
             # compute exact raw span for this header block
             s, e = self._span_of_lines(starts, h["line_start"], h["line_end"], n)
             raw = md[s:e]
+
+            # a section that is not split off stays in the chunk it is nested in, if there is one
+            if h["level"] not in split_levels and chunks and chunks[-1]["level"] < h["level"]:
+                chunks[-1]["raw_chunk"] += raw
+                chunks[-1]["enhanced_chunk"] += raw
+                chunks[-1]["end"] = e
+                continue
 
             # ancestors = every header in stack except the last (current one)
             ancestors = stack[:-1]
