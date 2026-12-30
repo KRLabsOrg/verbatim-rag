@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- `MarkdownChunkerProvider`, the default chunker, used to drop the text of every section whose
+  heading level is not in `split_levels`: H5 and H6 sections with the default settings. Such a
+  section now stays in the chunk it is nested in. Index affected documents again to get the
+  missing text.
+
 ## [0.3.0] - 2026-11-10
 
 0.3.0 adds a stateless core. Extractors return spans with their chunk ids and offsets, and a
